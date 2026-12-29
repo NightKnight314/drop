@@ -2,6 +2,7 @@
 // tight blob that finds the surface, green a broad one that swells the middle into a dome. The
 // second turns the field into a height, the height into light, and paints the face on top.
 // `Look` is filled by `uniforms` in look.blood; the two layouts must match.
+// drop_glsl.h is the same shader for Windows and Linux; change them together.
 // Positions are in points, y up, from the window's bottom left.
 #include <metal_stdlib>
 using namespace metal;

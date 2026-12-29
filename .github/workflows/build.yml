@@ -1,0 +1,56 @@
+# Builds and tests Drop on Linux and Windows, and keeps the finished programs for download.
+name: build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+env:
+  BLOOD_VERSION: 0.0.26
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install what it needs
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang lld libgtk-3-dev libasound2-dev libegl-dev libgl1-mesa-dri
+          curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD_VERSION/tools/install/install.sh" -o "$RUNNER_TEMP/install.sh"
+          sh "$RUNNER_TEMP/install.sh"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: blood check
+      - run: blood test
+      - run: blood build drop.main -o build/drop
+      - name: Draw the test scene
+        run: blood run drop.film.main -- build/scene.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: drop-linux-x64
+          path: |
+            build/drop
+            build/scene.png
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://raw.githubusercontent.com/anomalyco/blood/v$env:BLOOD_VERSION/tools/install/install.ps1" -OutFile "$env:RUNNER_TEMP\install.ps1"
+          & "$env:RUNNER_TEMP\install.ps1" -Version $env:BLOOD_VERSION
+          "$env:LOCALAPPDATA\Programs\Blood\bin" >> $env:GITHUB_PATH
+      - run: blood check
+      - run: blood test
+      - run: blood build drop.main -o build/drop.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: drop-windows-x64
+          path: build/drop.exe

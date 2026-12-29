@@ -10,5 +10,27 @@ Package {
             c_flags: ["-fobjc-arc", "-Wno-c23-extensions"]
             frameworks: ["AppKit", "Metal", "QuartzCore", "ImageIO", "CoreGraphics", "AVFoundation"]
         }
+        // Needs the packages libgtk-3-dev, libasound2-dev and libegl-dev, or your system's like them.
+        linux: Link {
+            c_sources: ["host/pet_linux.c"]
+            include_dirs: ["host"]
+            c_flags: [
+                "-Wno-deprecated-declarations",
+                "-I/usr/include/gtk-3.0", "-I/usr/include/pango-1.0", "-I/usr/include/harfbuzz"
+                "-I/usr/include/cairo", "-I/usr/include/gdk-pixbuf-2.0", "-I/usr/include/atk-1.0"
+                "-I/usr/include/freetype2", "-I/usr/include/glib-2.0"
+                // Where glib's own settings live differs between systems.
+                "-I/usr/lib/x86_64-linux-gnu/glib-2.0/include", "-I/usr/lib/aarch64-linux-gnu/glib-2.0/include"
+                "-I/usr/lib/glib-2.0/include"
+            ]
+            libs: ["gtk-3", "gdk-3", "atk-1.0", "pangocairo-1.0", "pango-1.0", "cairo", "gobject-2.0", "glib-2.0", "asound", "EGL", "m"]
+            ld_flags: ["-pthread"]
+        }
+        windows: Link {
+            c_sources: ["host/pet_win.c"]
+            include_dirs: ["host"]
+            libs: ["opengl32", "user32", "gdi32", "dwmapi", "advapi32", "ole32", "comctl32"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
     }
 }

@@ -25,7 +25,7 @@ priv const TAP_TRAVEL: f64 = 5.0
 @derive(Copy)
 priv enum Press { Up, Down { at: V2, since: f64 }, Dragging }
 
-/// A longer gap between frames means the Mac slept, and timers don't count it.
+/// A longer gap between frames means the computer slept, and timers don't count it.
 priv const NAP: f64 = 30.0
 
 priv fn send_sound(mut s: Synth, mut quiet: f64, t: Tuning, dt: f64, awake: bool) needs { Host } {

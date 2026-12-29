@@ -6,7 +6,7 @@ priv const OUTLINE: u64 = 64
 
 priv fn put(mut out: Vec<f32>, xs: [f64]) { for x in xs { out.push(x.to_f32()) } }
 
-/// What the shader needs besides the particles, in the order of `struct Look` in host/drop.metal.
+/// What the shader needs besides the particles, in the order of `Look` in host/drop.metal and host/drop_glsl.h.
 /// `corner` is the window's bottom left on the screen.
 pub fn uniforms(p: Pet, t: Tuning, corner: V2, scale: f64) -> Vec<f32> {
     let out: Vec<f32> = Vec.with_capacity(40)
