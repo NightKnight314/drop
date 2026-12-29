@@ -27,7 +27,7 @@ test "still liquid is silent and faster liquid is louder" {
 }
 
 test "a splash rings, dies away and stays in range" {
-    let t = Tuning { volume: 1.0, splash: 2.0, squelch: 2.0, ..Tuning.start() }
+    let t = Tuning { volume: 1.0, splash: 2.0, ..Tuning.start() }
     let s = Synth.new()
     s.hear(t, 700.0, 900.0, 0.02)
     let first = s.render(t, 4800)

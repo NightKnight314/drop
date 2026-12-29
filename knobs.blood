@@ -63,7 +63,6 @@ pub fn knobs() -> Vec<Knob> {
 
         slide("Sound", "Volume", 0.0, 1.0, 0.5, "How loud it is. At 0 it is silent."),
         slide("Sound", "Splash", 0.0, 2.0, 1.0, "The bubbles you hear when it splashes and sloshes."),
-        slide("Sound", "Squelch", 0.0, 2.0, 1.0, "The slippery, slimy sound of it sliding over itself."),
         slide("Sound", "Pitch", 0.5, 2.0, 1.0, "Low sounds like a big heavy blob, high like a small one."),
         toggle("Sound", "Chimes", true, "Play a few tuned drops when a focus session or a break starts or ends."),
 
@@ -88,7 +87,7 @@ pub struct Tuning {
     pub grab: f64, pub reach: f64, pub tap: f64, pub stick_wait: f64, pub stick: f64
     pub face: f64, pub face_size: f64, pub breathing: f64, pub restless: f64, pub blinking: f64
     pub speed: f64
-    pub volume: f64, pub splash: f64, pub squelch: f64, pub pitch: f64, pub chimes: bool
+    pub volume: f64, pub splash: f64, pub pitch: f64, pub chimes: bool
     /// Minutes.
     pub focus: f64, pub rest: f64, pub long_rest: f64
     pub rounds: u64
@@ -105,11 +104,11 @@ pub fn Tuning.read(v: [f64]) -> Tuning {
         grab: v[18], reach: v[19], tap: v[20], stick_wait: v[21], stick: v[22]
         face: v[23], face_size: v[24], breathing: v[25], restless: v[26], blinking: v[27]
         speed: v[28]
-        volume: v[29], splash: v[30], squelch: v[31], pitch: v[32], chimes: v[33] > 0.5
-        focus: v[34], rest: v[35], long_rest: v[36]
-        rounds: v[37].to_u64()
-        cheer_every: v[38], cheering: v[39] > 0.5, tuck: v[40] > 0.5, play: v[41] > 0.5
-        progress: v[42] > 0.5, goal_hue: v[43]
+        volume: v[29], splash: v[30], pitch: v[31], chimes: v[32] > 0.5
+        focus: v[33], rest: v[34], long_rest: v[35]
+        rounds: v[36].to_u64()
+        cheer_every: v[37], cheering: v[38] > 0.5, tuck: v[39] > 0.5, play: v[40] > 0.5
+        progress: v[41] > 0.5, goal_hue: v[42]
     }
 }
 

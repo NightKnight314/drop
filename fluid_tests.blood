@@ -21,7 +21,7 @@ priv fn sane(p: Pet) -> bool {
 test "the settings list and the tuning agree" {
     let t = Tuning.start()
     let all = knobs()
-    assert all.len() == 44
+    assert all.len() == 43
     assert t.size == 56.0 && t.speed == 1.0 && t.particles == 260
     assert t.volume == 0.5 && t.focus == 25.0 && t.goal_hue == 125.0
     for i in 0..all.len() {

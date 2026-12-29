@@ -120,7 +120,7 @@ priv fn step_wall(mut p: Pet, t: Tuning, glass: Glass, pointer: V2) {
             if p.pressed >= t.stick_wait {
                 p.stick(wall, pointer)
                 if before < t.stick_wait {
-                    // Say so: a ripple, a smile and the squelch that the shove makes.
+                    // Say so: a ripple, a smile and the splash that the shove makes.
                     p.ripple_at = V2 {}
                     p.ripple_age = 0.0
                     p.joy = 1.0
