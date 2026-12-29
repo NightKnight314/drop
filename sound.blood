@@ -1,0 +1,169 @@
+/// Its voice, made from nothing but its motion.
+///
+/// Water is nearly silent; what you hear in a splash is trapped bubbles. Each rings like a bell at
+/// a pitch set by its size (Minnaert, 1933), dies away in a few hundredths of a second, and slides
+/// up as it nears the surface. The model and damping follow van den Doel, "Physically based models
+/// for liquid sounds" (2005). Over that lies the squelch: noise through two moving resonances, cut
+/// into sputters the way a wet film sticks and slips.
+namespace drop
+
+pub const RATE: f64 = 48000.0
+priv const TAU2: f64 = 6.283185307179586
+priv const MAX_BUBBLES: u64 = 40
+
+@derive(Copy)
+priv struct Bubble {
+    /// Samples until it starts.
+    wait: f64
+    phase: f64 = 0.0
+    /// Turns a sample, and how much that grows each sample.
+    pace: f64
+    rise: f64
+    loud: f64
+    /// What is left of the loudness after each sample.
+    keep: f64
+    /// Ramps from 0 to 1 so it starts without a click.
+    open: f64 = 0.0
+}
+
+/// A resonant band-pass filter (Chamberlin's state-variable form).
+@derive(Copy)
+priv struct Band { low: f64 = 0.0, mid: f64 = 0.0 }
+
+pub struct Synth {
+    priv bubbles: Vec<Bubble> = []
+    priv seed: u64 = 0x9E3779B97F4A7C15
+    /// The squelch's loudness now and where it is heading.
+    priv wet: f64 = 0.0
+    priv wet_goal: f64 = 0.0
+    priv first: Band = Band {}
+    priv second: Band = Band {}
+    /// The slow wander of the resonances, and the sputter.
+    priv mouth: f64 = 0.5
+    priv mouth_goal: f64 = 0.5
+    priv sputter: f64 = 0.0
+    priv sputter_goal: f64 = 0.0
+    priv until: f64 = 0.0
+}
+
+pub fn Synth.new() -> Synth { Synth {} }
+
+@overflow(wrap)
+priv fn roll01(mut s: Synth) -> f64 {
+    let x = s.seed
+    x ^= x << 13
+    x ^= x >> 7
+    x ^= x << 17
+    s.seed = x
+    (x >> 11).to_f64() / 9007199254740992.0
+}
+
+/// Add a bubble of radius `r` metres that starts within `spread` seconds.
+priv fn bubble(mut s: Synth, t: Tuning, r: f64, loud: f64, spread: f64) {
+    if s.bubbles.len() >= MAX_BUBBLES { return }
+    // Smaller blobs hold smaller bubbles.
+    let pitch = 3.26 / r * t.pitch * (56.0 / t.size).sqrt()
+    let decay = 0.13 / r + 0.0072 / (r * r.sqrt())
+    let slide = decay * (0.04 + 0.32 * roll01(mut s))
+    let wait = spread * RATE * roll01(mut s)
+    s.bubbles.push(Bubble {
+        wait, pace: pitch / RATE, rise: pitch * slide / (RATE * RATE), loud, keep: (-decay / RATE).exp()
+    })
+}
+
+/// Listen to the liquid for the `dt` seconds just simulated. `churn` is how fast it moves within
+/// itself and `impact` how hard it hit something, both in points a second.
+pub fn Synth.hear(mut s: Synth, t: Tuning, churn: f64, impact: f64, dt: f64) {
+    // Breathing and settling stay below the threshold, so at rest it is silent.
+    let stir = std.f64.clamp((churn - 55.0) / 420.0, 0.0, 1.6)
+    let hit = std.f64.clamp((impact - 35.0) / 500.0, 0.0, 1.5)
+    s.wet_goal = std.f64.min(0.55 * stir + 0.9 * hit, 1.2) * t.squelch
+    // Bubbles come at random, more of them the more it is stirred.
+    let due = 75.0 * stir * std.f64.min(dt, 0.05) * t.splash
+    while due > 0.0 {
+        if roll01(mut s) < due {
+            let k = roll01(mut s)
+            bubble(mut s, t, 0.0022 + 0.0085 * k * k, (0.05 + 0.13 * k) * (0.35 + 0.65 * stir), 0.02)
+        }
+        due -= 1.0
+    }
+    if hit > 0.05 && t.splash > 0.0 {
+        // A landing: one deep plop and a scatter of small ones after it.
+        if hit > 0.25 { bubble(mut s, t, 0.011 + 0.006 * hit, 0.42 * std.f64.min(hit, 1.0) * t.splash, 0.004) }
+        for _ in 0..(1.0 + 5.0 * hit).to_u64() {
+            let k = roll01(mut s)
+            bubble(mut s, t, 0.002 + 0.007 * k, 0.16 * hit * t.splash, 0.12)
+        }
+    }
+}
+
+/// A few tuned drops for the timer: rising to begin, falling to rest.
+pub fn Synth.chime(mut s: Synth, t: Tuning, e: Event) {
+    let notes: Vec<f64> = match e {
+        .FocusStarted => [523.25, 659.26, 783.99]
+        .BreakStarted => [783.99, 1046.5, 880.0, 1318.5]
+        .LongBreakStarted => [659.26, 783.99, 1046.5, 1318.5, 1568.0]
+        .BreakOver => [783.99, 659.26, 783.99]
+        _ => return
+    }
+    for i in 0..notes.len() {
+        let pitch = notes[i] * t.pitch
+        s.bubbles.push(Bubble {
+            wait: 0.15 * RATE * i.to_f64(), pace: pitch / RATE, rise: pitch * 0.1 / (RATE * RATE)
+            loud: 0.15, keep: (-7.5 / RATE).exp()
+        })
+    }
+}
+
+priv fn Band.run(mut b: Band, x: f64, hertz: f64, damp: f64) -> f64 {
+    let f = 2.0 * (3.141592653589793 * hertz / RATE).sin()
+    b.low += f * b.mid
+    b.mid += f * (x - b.low - damp * b.mid)
+    b.mid
+}
+
+/// Is there anything left to hear?
+pub fn Synth.sounding(s: Synth) -> bool { s.bubbles.len() > 0 || s.wet > 0.0004 || s.wet_goal > 0.0 }
+
+/// Make the next `n` samples, each within -1..1.
+pub fn Synth.render(mut s: Synth, t: Tuning, n: u64) -> Vec<f32> {
+    let mix: Vec<f64> = Vec.filled(n, 0.0)
+    for i in 0..n {
+        s.wet += (s.wet_goal - s.wet) * (if s.wet_goal > s.wet { 0.0025 } else { 0.0005 })
+        if s.wet < 0.0004 { continue }
+        s.until -= 1.0
+        if s.until <= 0.0 {
+            // The film slips again: a new sputter, and the mouth moves on.
+            s.until = RATE * (0.008 + 0.04 * roll01(mut s))
+            let k = roll01(mut s)
+            s.sputter_goal = k * k * 1.8
+            s.mouth_goal = roll01(mut s)
+        }
+        s.sputter += (s.sputter_goal - s.sputter) * 0.004
+        s.mouth += (s.mouth_goal - s.mouth) * 0.0012
+        let x = (2.0 * roll01(mut s) - 1.0) * s.sputter * s.wet
+        let open = s.mouth * (0.6 + 0.4 * std.f64.min(s.wet, 1.0)) * t.pitch
+        let a = s.first.run(x, 240.0 + 620.0 * open, 0.22)
+        let b = s.second.run(x, 850.0 + 1700.0 * open, 0.3)
+        mix[i] = 0.42 * a + 0.2 * b
+    }
+    let keep: Vec<Bubble> = Vec.with_capacity(MAX_BUBBLES)
+    for old in s.bubbles {
+        let b = old
+        for i in 0..n {
+            if b.wait > 0.0 { b.wait -= 1.0; continue }
+            b.open += (1.0 - b.open) * 0.02
+            mix[i] += b.loud * b.open * (TAU2 * b.phase).sin()
+            b.phase += b.pace
+            if b.phase > 1.0 { b.phase -= 1.0 }
+            b.pace += b.rise
+            b.loud *= b.keep
+        }
+        if b.loud > 0.0003 && b.pace < 0.4 { keep.push(b) }
+    }
+    s.bubbles = keep
+    let out: Vec<f32> = Vec.with_capacity(n)
+    // Squaring the volume makes the slider feel even; tanh rounds off peaks instead of clipping.
+    for x in mix { out.push((x * 1.7 * t.volume * t.volume * 2.0).tanh().to_f32()) }
+    out
+}

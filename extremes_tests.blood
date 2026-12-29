@@ -1,0 +1,28 @@
+namespace drop
+
+test "no corner of the settings panel breaks it" (seed: u64, mut random: std.Tape) {
+    let v: Vec<f64> = []
+    for k in knobs() {
+        match random.pick(3) {
+            0 => v.push(k.lo)
+            1 => v.push(k.hi)
+            _ => v.push(k.start)
+        }
+    }
+    // Fewer particles keep the test quick; the count has its own test.
+    v[10] = 80.0
+    let t = Tuning.read(v)
+    let glass = Glass { lo: v2(0.0, 0.0), hi: v2(1400.0, 900.0) }
+    let p = Pet.new(v2(700.0, 450.0), t)
+    let pointer = v2(700.0, 450.0)
+    for _ in 0..6 {
+        match random.pick(4) {
+            0 => p.tap(t, pointer)
+            1 => p.grab(t, p.fluid.middle)
+            2 => p.release()
+            _ => pointer = v2(random.pick(1400).to_f64(), random.pick(900).to_f64())
+        }
+        for _ in 0..12 { p.step(t, glass, pointer) }
+    }
+    for q in p.fluid.at { assert q.x >= 0.0 && q.x <= 1400.0 && q.y >= 0.0 && q.y <= 900.0 }
+}

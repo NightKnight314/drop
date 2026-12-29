@@ -1,0 +1,73 @@
+namespace drop
+
+/// The window's side in points. It follows the drop and has room for `REACH` each way.
+pub const WINDOW: f64 = 600.0
+priv const OUTLINE: u64 = 64
+
+priv fn put(mut out: Vec<f32>, xs: [f64]) { for x in xs { out.push(x.to_f32()) } }
+
+/// What the shader needs besides the particles, in the order of `struct Look` in host/drop.metal.
+/// `corner` is the window's bottom left on the screen.
+pub fn uniforms(p: Pet, t: Tuning, corner: V2, scale: f64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(40)
+    let blob = t.blob()
+    let broad = 1.15 * t.size
+    let middle = p.fluid.middle.minus(corner)
+    let face = p.face.minus(corner)
+    put(mut out, [WINDOW, scale, t.size, SURFACE])
+    put(mut out, [blob, t.share(blob), broad, t.share(broad)])
+    put(mut out, [middle.x, middle.y, face.x, face.y])
+    put(mut out, [p.shape.x, p.shape.y, p.lean, p.blink])
+    put(mut out, [p.gaze.x, p.gaze.y, p.joy, p.surprise])
+    put(mut out, [t.face, t.face_size, t.glass, p.lift])
+    put(mut out, [t.hue / 360.0, t.saturation, t.brightness, t.opacity])
+    put(mut out, [t.shine, t.depth, t.shadow, t.tap])
+    put(mut out, [p.ripple_at.x, p.ripple_at.y, p.ripple_age, 0.0])
+    out
+}
+
+/// Every particle's x and y in the window.
+pub fn particles(p: Pet, corner: V2) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(2 * p.fluid.at.len())
+    for q in p.fluid.at { put(mut out, [q.x - corner.x, q.y - corner.y]) }
+    out
+}
+
+/// The liquid's edge as x, y pairs in the window, for cutting the glass to shape. It is walked
+/// outward from the middle, so pieces that have come off are left out.
+pub fn outline(p: Pet, t: Tuning, corner: V2) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity(2 * OUTLINE)
+    if t.glass == 0.0 { return out }
+    let stride = 0.12 * t.size
+    for i in 0..OUTLINE {
+        let dir = heading(6.283185307179586 * i.to_f64() / OUTLINE.to_f64())
+        let r: f64 = 0.0
+        while r < REACH && p.fluid.field(t, p.fluid.middle.plus(dir.times(r + stride))) > SURFACE { r += stride }
+        let lo = r
+        let hi = r + stride
+        for _ in 0..4 {
+            let mid = 0.5 * (lo + hi)
+            if p.fluid.field(t, p.fluid.middle.plus(dir.times(mid))) > SURFACE { lo = mid } else { hi = mid }
+        }
+        // Just inside the edge, so the liquid's own antialiased rim covers the cut.
+        let q = p.fluid.middle.plus(dir.times(std.f64.max(lo - 1.0, 0.0))).minus(corner)
+        out.push(q.x)
+        out.push(q.y)
+    }
+    out
+}
+
+test "the uniforms fill the shader's struct exactly" {
+    let t = Tuning.start()
+    assert uniforms(Pet.new(v2(0.0, 0.0), t), t, v2(0.0, 0.0), 2.0).len() == 36
+}
+
+test "the outline of a round drop is a circle about its size" {
+    let t = Tuning.start()
+    let edge = outline(Pet.new(v2(300.0, 300.0), t), t, v2(0.0, 0.0))
+    assert edge.len() == 2 * OUTLINE
+    for i in 0..OUTLINE {
+        let r = v2(edge[2 * i] - 300.0, edge[2 * i + 1] - 300.0).length()
+        assert r > 0.95 * t.size && r < 1.3 * t.size
+    }
+}

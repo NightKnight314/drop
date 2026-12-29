@@ -1,0 +1,14 @@
+Package {
+    name: "drop"
+    version: "0.1.0"
+    entry: "drop.main"
+    ffi: Ffi {
+        symbols: ["pet_*"]
+        macos: Link {
+            c_sources: ["host/pet_mac.m"]
+            include_dirs: ["host"]
+            c_flags: ["-fobjc-arc", "-Wno-c23-extensions"]
+            frameworks: ["AppKit", "Metal", "QuartzCore", "ImageIO", "CoreGraphics", "AVFoundation"]
+        }
+    }
+}

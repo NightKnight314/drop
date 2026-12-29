@@ -1,0 +1,146 @@
+/// The desktop pet: connects the pointer, menu and settings to the blob and its coach, and those to
+/// the window and the speakers.
+namespace drop
+
+pub extern service Host {
+    fn open(size: f64) -> i32 = "pet_open"
+    fn knob(page: [u8], label: [u8], tip: [u8], lo: f64, hi: f64, start: f64, kind: i32) = "pet_knob"
+    fn values(mut out: [f64]) = "pet_values"
+    fn poll(wait: f64, mut out: [f64]) = "pet_poll"
+    fn show(u: [f32], dots: [f32], edge: [f64], x: f64, y: f64, solid: bool) = "pet_show"
+    fn say(text: [u8], shown: f64, x: f64, y: f64, dx: f64, dy: f64, gap: f64) = "pet_say"
+    fn menu(rows: [u8], open: bool) = "pet_menu"
+    fn settings() = "pet_settings"
+    fn busy(on: bool) = "pet_busy"
+    fn sound_room(seconds: f64) -> u32 = "pet_sound_room"
+    fn sound_play(samples: [f32]) = "pet_sound_play"
+    fn sound_rest() = "pet_sound_rest"
+    fn shot(u: [f32], dots: [f32], cell: u32, cols: u32, rows: u32, path: [u8]) -> i32 = "pet_shot"
+}
+
+/// Press and let go within this long without moving, and it's a tap.
+priv const TAP_SECONDS: f64 = 0.22
+priv const TAP_TRAVEL: f64 = 5.0
+
+@derive(Copy)
+priv enum Press { Up, Down { at: V2, since: f64 }, Dragging }
+
+/// A longer gap between frames means the Mac slept, and timers don't count it.
+priv const NAP: f64 = 30.0
+
+priv fn send_sound(mut s: Synth, mut quiet: f64, t: Tuning, dt: f64, awake: bool) needs { Host } {
+    quiet = if s.sounding() || awake { 0.0 } else { quiet + dt }
+    if t.volume <= 0.0 || quiet > 1.5 {
+        Host.sound_rest()
+        s = Synth.new()
+        return
+    }
+    // Enough to last until the next frame, and no more, so sounds land when things happen.
+    let n = Host.sound_room(std.f64.clamp(2.2 * dt, 0.04, 0.1))
+    if n > 0 { Host.sound_play(s.render(t, n.to_u64())) }
+}
+
+pub fn main() -> u8 {
+    provide { Host } {
+        if Host.open(WINDOW) != 0 { return 1 }
+        for k in knobs() {
+            let kind: i32 = match k.kind { .Slide => 0, .Whole => 1, .Toggle => 2 }
+            Host.knob(k.page, k.label, k.tip, k.lo, k.hi, k.start, kind)
+        }
+        let values: Vec<f64> = Vec.filled(knobs().len(), 0.0)
+        Host.values(mut values)
+        let t = Tuning.read(values)
+        let seen: Vec<f64> = Vec.filled(13, 0.0)
+        Host.poll(0.0, mut seen)
+        // It starts high on the right and falls to the bottom.
+        let pet = Pet.new(v2(seen[9] - 260.0, seen[10] - 200.0), t)
+        let coach = Coach.new(t)
+        let synth = Synth.new()
+        let quiet: f64 = 99.0
+        let hover: f64 = 0.0
+        let press: Press = .Up
+        let last = std.perf.now_ns()
+        let owed: f64 = 0.0
+        let clock: f64 = 0.0
+        loop {
+            // While it moves, the display sets the pace; at rest 30 frames a second is plenty.
+            let fading = coach.shown > 0.0 && coach.shown < 0.99
+            Host.poll(if pet.lively() || fading { 0.0 } else { 1.0 / 30.0 }, mut seen)
+            Host.values(mut values)
+            t = Tuning.read(values)
+
+            let now = std.perf.now_ns()
+            // After a sleep, carry on from here instead of catching up.
+            let gone = (now - last).to_f64() / 1000000000.0
+            let passed = std.f64.min(gone, 0.05)
+            last = now
+            clock += passed
+            owed = std.f64.min(owed + passed * t.speed, 0.05)
+
+            let pointer = v2(seen[0], seen[1])
+            let down = seen[2] != 0.0
+            let glass = Glass { lo: v2(seen[7], seen[8]), hi: v2(seen[9], seen[10]) }
+            let act = seen[6].to_u64()
+            if act == ACT_QUIT { return 0 }
+            if act == ACT_SETTINGS { Host.settings() }
+            coach.choose(mut pet, t, glass, act)
+            let over = pet.touches(t, pointer)
+            hover = if over && press is .Up { hover + passed } else { 0.0 }
+            coach.step(mut pet, t, glass, if gone < NAP { gone } else { 0.0 }, hover > 0.35)
+            Host.busy(coach.timer.phase != .Off)
+            Host.menu(coach.menu(t), seen[12] != 0.0)
+            if seen[3] != 0.0 {
+                let at = v2(seen[4], seen[5])
+                pet.poke(t, at)
+                press = .Down { at, since: clock }
+            }
+            match press {
+                .Up => {}
+                .Down { at, since } => {
+                    if !down {
+                        pet.tap(t, at)
+                        let _ = coach.tapped(mut pet, t, glass)
+                        press = .Up
+                    } else if pointer.minus(at).length() > TAP_TRAVEL || clock - since > TAP_SECONDS {
+                        pet.grab(t, at)
+                        press = .Dragging
+                    }
+                }
+                .Dragging => {
+                    if !down {
+                        pet.release()
+                        press = .Up
+                    }
+                }
+            }
+
+            while owed >= STEP {
+                pet.step(t, glass, pointer)
+                owed -= STEP
+            }
+            synth.hear(t, pet.stir(), pet.fluid.impact, passed)
+            pet.fluid.impact = 0.0
+            if t.chimes { synth.chime(t, coach.chime) }
+            coach.chime = .Nothing
+            send_sound(mut synth, mut quiet, t, passed, over)
+
+            // Windows sit on whole points, so the remainder goes to the drawing.
+            let half = WINDOW / 2.0
+            let corner = v2((pet.fluid.middle.x - half).floor(), (pet.fluid.middle.y - half).floor())
+            let solid = !(press is .Up) || over
+            let drawn = Tuning { hue: coach.hue, ..t }
+            Host.show(uniforms(pet, drawn, corner, seen[11]), particles(pet, corner), outline(pet, t, corner), corner.x, corner.y, solid)
+
+            // Speak away from the wall it is on, or upward when there is room.
+            let away = if pet.stuck() {
+                pet.wall.times(-1.0)
+            } else if pet.face.y + 1.3 * t.size + 60.0 > glass.hi.y {
+                v2(0.0, -1.0)
+            } else {
+                v2(0.0, 1.0)
+            }
+            let mouth = pet.face.minus(corner)
+            Host.say(coach.line, coach.shown, mouth.x, mouth.y, away.x, away.y, 1.08 * t.size)
+        }
+    }
+}

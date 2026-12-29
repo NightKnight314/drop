@@ -1,0 +1,161 @@
+namespace drop
+
+priv fn screen() -> Glass { Glass { lo: v2(0.0, 0.0), hi: v2(1400.0, 900.0) } }
+priv fn floating() -> Tuning { Tuning { gravity: 0.0, breathing: 0.0, restless: 0.0, ..Tuning.start() } }
+priv fn run(mut p: Pet, t: Tuning, pointer: V2, seconds: f64) {
+    for _ in 0..(seconds / STEP).to_u64() { p.step(t, screen(), pointer) }
+}
+/// The farthest any particle is from the middle, in radii.
+priv fn extent(p: Pet, t: Tuning) -> f64 {
+    let most: f64 = 0.0
+    for q in p.fluid.at { most = std.f64.max(most, q.minus(p.fluid.middle).length()) }
+    most / t.size
+}
+priv fn sane(p: Pet) -> bool {
+    let ok = true
+    for q in p.fluid.at { ok = ok && q.x >= 0.0 && q.x <= 1400.0 && q.y >= 0.0 && q.y <= 900.0 }
+    for v in p.fluid.vel { ok = ok && std.f64.is_finite(v.x) && std.f64.is_finite(v.y) }
+    ok
+}
+
+test "the settings list and the tuning agree" {
+    let t = Tuning.start()
+    let all = knobs()
+    assert all.len() == 44
+    assert t.size == 56.0 && t.speed == 1.0 && t.particles == 260
+    assert t.volume == 0.5 && t.focus == 25.0 && t.goal_hue == 125.0
+    for i in 0..all.len() {
+        assert all[i].lo <= all[i].start && all[i].start <= all[i].hi
+        assert all[i].tip.len() > 10
+        // Labels are the keys settings are saved under.
+        for j in 0..i { assert all[i].label != all[j].label }
+    }
+}
+
+test "with no gravity it floats still, round and in one piece" {
+    let t = floating()
+    let p = Pet.new(v2(700.0, 450.0), t)
+    run(mut p, t, v2(0.0, 0.0), 2.0)
+    let s = p.fluid.spread()
+    assert p.fluid.middle.minus(v2(700.0, 450.0)).length() < 1.0
+    assert s.x / s.y > 0.95 && s.x / s.y < 1.05
+    assert s.x > 0.8 * t.size && s.x < 1.15 * t.size
+    assert p.fluid.bustle() < 25.0
+}
+
+test "it falls to the bottom and rests there, a little flattened" {
+    let t = Tuning { breathing: 0.0, restless: 0.0, ..Tuning.start() }
+    let p = Pet.new(v2(700.0, 600.0), t)
+    run(mut p, t, v2(0.0, 0.0), 4.0)
+    let s = p.fluid.spread()
+    assert sane(p)
+    assert p.fluid.middle.y < 1.3 * t.size && p.fluid.middle.y > 0.5 * t.size
+    assert s.x > s.y
+    assert extent(p, t) < 1.6
+    assert p.fluid.bustle() < 40.0
+}
+
+test "scattered liquid pulls itself back together" {
+    let t = floating()
+    let p = Pet.new(v2(700.0, 450.0), t)
+    p.fluid.burst(t, v2(700.0, 450.0), 1500.0, 0.0)
+    run(mut p, t, v2(0.0, 0.0), 0.08)
+    assert extent(p, t) > 1.3
+    run(mut p, t, v2(0.0, 0.0), 2.5)
+    assert extent(p, t) < 1.25
+}
+
+test "a drag carries the whole body and a release drops it" {
+    let t = Tuning.start()
+    let p = Pet.new(v2(400.0, 60.0), t)
+    run(mut p, t, v2(400.0, 60.0), 0.5)
+    let at = p.fluid.middle
+    p.grab(t, at)
+    run(mut p, t, v2(900.0, 600.0), 1.5)
+    assert p.fluid.middle.minus(v2(900.0, 600.0)).length() < 0.7 * t.size
+    assert extent(p, t) < 2.2
+    p.release()
+    run(mut p, t, v2(900.0, 600.0), 3.0)
+    assert p.fluid.middle.y < 1.3 * t.size
+}
+
+test "it can be touched where there is liquid and not beside it" {
+    let t = floating()
+    let p = Pet.new(v2(700.0, 450.0), t)
+    assert p.touches(t, v2(700.0, 450.0))
+    assert p.touches(t, v2(700.0 + t.size * 0.95, 450.0))
+    assert !p.touches(t, v2(700.0 + t.size * 1.4, 450.0))
+}
+
+test "size and particle count can change while it moves" {
+    let t = Tuning.start()
+    let p = Pet.new(v2(700.0, 200.0), t)
+    run(mut p, t, v2(0.0, 0.0), 0.2)
+    run(mut p, Tuning { size: 90.0, ..t }, v2(0.0, 0.0), 0.5)
+    run(mut p, Tuning { size: 30.0, particles: 120, ..t }, v2(0.0, 0.0), 0.5)
+    assert sane(p) && p.fluid.at.len() == 120
+}
+
+test "held against a side it sticks there, and pulled away it lets go" {
+    let t = Tuning.start()
+    let p = Pet.new(v2(700.0, 300.0), t)
+    p.grab(t, p.fluid.middle)
+    run(mut p, t, v2(1390.0, 500.0), 0.4)
+    assert !p.stuck()
+    run(mut p, t, v2(1390.0, 500.0), 1.0)
+    assert p.stuck()
+    p.release()
+    run(mut p, t, v2(200.0, 200.0), 4.0)
+    assert sane(p)
+    assert p.fluid.middle.x > 1400.0 - 1.2 * t.size
+    assert (p.fluid.middle.y - 500.0).abs() < 0.3 * t.size
+    // Flattened against the wall, not the floor.
+    assert p.fluid.spread().y > p.fluid.spread().x
+    p.grab(t, p.fluid.middle)
+    run(mut p, t, v2(700.0, 500.0), 0.5)
+    assert !p.stuck()
+    p.release()
+    run(mut p, t, v2(700.0, 500.0), 3.0)
+    assert p.fluid.middle.y < 1.3 * t.size
+}
+
+test "a quick throw at a wall does not stick" {
+    let t = Tuning.start()
+    let p = Pet.new(v2(700.0, 300.0), t)
+    p.grab(t, p.fluid.middle)
+    run(mut p, t, v2(1390.0, 500.0), 0.3)
+    p.release()
+    run(mut p, t, v2(700.0, 500.0), 3.0)
+    assert !p.stuck() && p.fluid.middle.y < 1.3 * t.size
+}
+
+test "tucking away crosses the screen to the nearer side, and popping comes back out" {
+    let t = Tuning { restless: 0.0, ..Tuning.start() }
+    let p = Pet.new(v2(500.0, 60.0), t)
+    run(mut p, t, v2(0.0, 0.0), 0.5)
+    p.tuck(screen())
+    run(mut p, t, v2(0.0, 0.0), 4.0)
+    assert p.fluid.middle.x < 1.2 * t.size
+    assert (p.fluid.middle.y - 270.0).abs() < 0.3 * t.size
+    p.pop(t)
+    run(mut p, t, v2(0.0, 0.0), 3.0)
+    assert p.fluid.middle.x > 2.0 * t.size && p.fluid.middle.y < 1.3 * t.size
+}
+
+test "a wiggle stirs it up without moving it away or tearing it" {
+    let t = Tuning { breathing: 0.0, restless: 0.0, ..Tuning.start() }
+    let p = Pet.new(v2(700.0, 60.0), t)
+    run(mut p, t, v2(0.0, 0.0), 3.0)
+    let x = p.fluid.middle.x
+    let calm = p.fluid.churn
+    p.cheer()
+    let most: f64 = 0.0
+    for _ in 0..300 {
+        p.step(t, screen(), v2(0.0, 0.0))
+        most = std.f64.max(most, p.fluid.churn)
+    }
+    assert most > calm + 80.0
+    run(mut p, t, v2(0.0, 0.0), 2.0)
+    assert (p.fluid.middle.x - x).abs() < t.size
+    assert extent(p, t) < 1.6
+}

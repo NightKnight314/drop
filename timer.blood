@@ -1,0 +1,88 @@
+/// The Pomodoro clock. It knows nothing of the blob: `tick` returns what just happened.
+/// Breaks start by themselves; the next focus session waits to be started.
+namespace drop
+
+@derive(Copy, Eq)
+pub enum Phase { Off, Focus, Break, LongBreak, Waiting }
+
+@derive(Copy, Eq)
+pub enum Event { Nothing, FocusStarted, BreakStarted, LongBreakStarted, BreakOver, Cheer }
+
+@derive(Copy)
+pub struct Timer {
+    pub phase: Phase = Phase.Off
+    pub paused: bool = false
+    /// Seconds.
+    pub left: f64 = 0.0
+    pub total: f64 = 1.0
+    /// Focus sessions finished since the last long break.
+    pub done: u64 = 0
+    /// Seconds of focus until the next cheer.
+    pub cheer_in: f64 = 0.0
+}
+
+priv fn begin(mut m: Timer, phase: Phase, minutes: f64) {
+    m.phase = phase
+    m.paused = false
+    m.total = minutes * 60.0
+    m.left = m.total
+}
+
+pub fn Timer.focus(mut m: Timer, t: Tuning) -> Event {
+    begin(mut m, .Focus, t.focus)
+    m.cheer_in = t.cheer_every * 60.0
+    .FocusStarted
+}
+
+pub fn Timer.stop(mut m: Timer) { m = Timer {} }
+
+/// End the current phase now. Skipping a break goes straight to focus.
+pub fn Timer.skip(mut m: Timer, t: Tuning) -> Event {
+    match m.phase {
+        .Off => .Nothing
+        .Focus => finish_focus(mut m, t)
+        _ => m.focus(t)
+    }
+}
+
+priv fn finish_focus(mut m: Timer, t: Tuning) -> Event {
+    m.done += 1
+    if m.done >= t.rounds {
+        m.done = 0
+        begin(mut m, .LongBreak, t.long_rest)
+        .LongBreakStarted
+    } else {
+        begin(mut m, .Break, t.rest)
+        .BreakStarted
+    }
+}
+
+/// Pass `dt` seconds.
+pub fn Timer.tick(mut m: Timer, t: Tuning, dt: f64) -> Event {
+    if m.paused || m.phase == .Off || m.phase == .Waiting { return .Nothing }
+    m.left -= dt
+    if m.left <= 0.0 {
+        m.left = 0.0
+        if m.phase == .Focus { return finish_focus(mut m, t) }
+        m.phase = .Waiting
+        return .BreakOver
+    }
+    if m.phase == .Focus {
+        m.cheer_in -= dt
+        if m.cheer_in <= 0.0 {
+            m.cheer_in = t.cheer_every * 60.0
+            if t.cheering && m.left > 60.0 { return .Cheer }
+        }
+    }
+    .Nothing
+}
+
+/// How much of the phase has passed, 0 to 1.
+pub fn Timer.progress(m: Timer) -> f64 { std.f64.clamp(1.0 - m.left / m.total, 0.0, 1.0) }
+
+/// The time left as minutes and seconds, such as 4:07.
+pub fn Timer.clock(m: Timer) -> str {
+    let s = (m.left + 0.999).to_u64()
+    let sec = s % 60
+    if sec < 10 { "${s / 60}:0$sec" } else { "${s / 60}:$sec" }
+}

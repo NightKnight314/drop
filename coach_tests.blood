@@ -1,0 +1,103 @@
+namespace drop
+
+priv fn quick() -> Tuning { Tuning { focus: 25.0, rest: 5.0, long_rest: 15.0, rounds: 2, cheer_every: 8.0, ..Tuning.start() } }
+priv fn field() -> Glass { Glass { lo: v2(0.0, 0.0), hi: v2(1400.0, 900.0) } }
+/// Pass time in one-second ticks and return the last thing that happened.
+priv fn pass(mut m: Timer, t: Tuning, seconds: u64) -> Event {
+    let last: Event = .Nothing
+    for _ in 0..seconds {
+        let e = m.tick(t, 1.0)
+        if e != .Nothing { last = e }
+    }
+    last
+}
+
+test "focus leads to a break by itself, and the next focus waits" {
+    let t = quick()
+    let m = Timer {}
+    assert m.focus(t) == .FocusStarted
+    assert pass(mut m, t, 1499) != .BreakStarted
+    assert m.tick(t, 1.0) == .BreakStarted
+    assert pass(mut m, t, 300) == .BreakOver
+    assert m.phase == .Waiting
+    assert pass(mut m, t, 9999) == .Nothing
+    let _ = m.focus(t)
+    assert pass(mut m, t, 1500) == .LongBreakStarted
+    assert m.left == 900.0 && m.done == 0
+}
+
+test "it cheers every few minutes, but not in the last one" {
+    let t = quick()
+    let m = Timer {}
+    let _ = m.focus(t)
+    let at: Vec<u64> = []
+    for i in 1..1500 { if m.tick(t, 1.0) == .Cheer { at.push(i) } }
+    assert at == [480, 960]
+    let u = Tuning { focus: 9.0, cheer_every: 8.5, ..quick() }
+    let _ = m.focus(u)
+    assert pass(mut m, u, 539) == .Nothing
+}
+
+test "a pause stops the clock and a stop clears it" {
+    let t = quick()
+    let m = Timer {}
+    let _ = m.focus(t)
+    let _ = pass(mut m, t, 60)
+    m.paused = true
+    let _ = pass(mut m, t, 60)
+    assert m.left == 1440.0
+    assert m.clock() == "24:00"
+    m.stop()
+    assert m.phase == .Off
+}
+
+test "the hue goes from yours to the goal over focus and back over the break" {
+    let t = Tuning { hue: 355.0, goal_hue: 125.0, ..quick() }
+    let c = Coach.new(t)
+    assert c.wants_hue(t) == 355.0
+    let _ = c.timer.focus(t)
+    c.timer.left = 750.0
+    assert (c.wants_hue(t) - 420.0).abs() < 0.001
+    c.timer.left = 0.0
+    assert (c.wants_hue(t) - 485.0).abs() < 0.001
+    let _ = c.timer.skip(t)
+    assert (c.wants_hue(t) - 485.0).abs() < 0.001
+}
+
+test "a session tucks it away, the break pops it out, and a tap starts the next" {
+    let t = quick()
+    let p = Pet.new(v2(1000.0, 100.0), t)
+    let c = Coach.new(t)
+    c.choose(mut p, t, field(), ACT_START)
+    assert p.stuck() && c.chime == .FocusStarted
+    assert !c.tapped(mut p, t, field())
+    c.choose(mut p, t, field(), ACT_SKIP)
+    assert !p.stuck() && c.timer.phase == .Break
+    c.timer.left = 0.5
+    c.step(mut p, t, field(), 1.0, false)
+    assert c.timer.phase == .Waiting
+    assert c.tapped(mut p, t, field())
+    assert c.timer.phase == .Focus && p.stuck()
+}
+
+test "with tucking off it stays where you put it" {
+    let t = Tuning { tuck: false, ..quick() }
+    let p = Pet.new(v2(1000.0, 100.0), t)
+    let c = Coach.new(t)
+    c.choose(mut p, t, field(), ACT_START)
+    assert !p.stuck()
+    p.stick(v2(-1.0, 0.0), v2(0.0, 400.0))
+    c.choose(mut p, t, field(), ACT_SKIP)
+    assert p.stuck()
+}
+
+test "the menu offers what makes sense now" {
+    let t = quick()
+    let c = Coach.new(t)
+    assert c.menu(t).contains("Start Pomodoro") && !c.menu(t).contains("Pause")
+    let _ = c.timer.focus(t)
+    assert c.menu(t).contains("Focus 1 of 2: 25:00 left") && c.menu(t).contains("Skip to Break")
+    c.timer.paused = true
+    assert c.menu(t).contains("Resume")
+    for k in [c.menu(t)] { assert k.contains("Settings") && k.contains("Quit Drop") }
+}

@@ -1,0 +1,129 @@
+/// Every setting in the panel, page by page. `knobs` is the only list: `Tuning.read` takes values
+/// in its order. Changes are saved under the label, so renaming one forgets its saved value.
+namespace drop
+
+@derive(Copy)
+pub enum Kind { Slide, Whole, Toggle }
+
+pub struct Knob {
+    pub page: str
+    pub label: str
+    /// Shown when the pointer rests on the setting.
+    pub tip: str
+    pub lo: f64
+    pub hi: f64
+    pub start: f64
+    pub kind: Kind
+}
+
+priv fn slide(page: str, label: str, lo: f64, hi: f64, start: f64, tip: str) -> Knob {
+    Knob { page: page.clone(), label: label.clone(), tip: tip.clone(), lo, hi, start, kind: .Slide }
+}
+priv fn whole(page: str, label: str, lo: f64, hi: f64, start: f64, tip: str) -> Knob {
+    Knob { page: page.clone(), label: label.clone(), tip: tip.clone(), lo, hi, start, kind: .Whole }
+}
+priv fn toggle(page: str, label: str, on: bool, tip: str) -> Knob {
+    Knob { page: page.clone(), label: label.clone(), tip: tip.clone(), lo: 0.0, hi: 1.0, start: if on { 1.0 } else { 0.0 }, kind: .Toggle }
+}
+
+pub fn knobs() -> Vec<Knob> {
+    [
+        slide("Look", "Size", 25.0, 95.0, 56.0, "The blob's radius, in points."),
+        slide("Look", "Hue", 0.0, 360.0, 355.0, "Its colour around the wheel: 0 is red, 120 green, 240 blue. A Pomodoro starts from here."),
+        slide("Look", "Saturation", 0.0, 1.0, 0.96, "How vivid the colour is. At 0 it is grey."),
+        slide("Look", "Brightness", 0.15, 1.0, 0.78, "How light the colour is."),
+        slide("Look", "Opacity", 0.1, 1.0, 0.86, "How much it hides what is behind it."),
+        slide("Look", "Shine", 0.0, 1.5, 1.0, "The strength of the window reflected in its surface."),
+        slide("Look", "Depth", 0.2, 1.8, 1.0, "How far it bulges toward you. Low is a flat puddle, high a marble."),
+        slide("Look", "Shadow", 0.0, 1.5, 1.0, "The shadow and coloured light it casts on your screen."),
+        slide("Look", "Smoothness", 2.0, 3.4, 3.2, "How far its particles blend together. Low looks lumpy, high silky."),
+        toggle("Look", "Liquid Glass", true, "Show what is behind it through Apple's Liquid Glass. Needs macOS 26."),
+
+        whole("Liquid", "Particles", 80.0, 500.0, 260.0, "How many particles make up the liquid. More is finer and uses more power."),
+        slide("Liquid", "Self-gravity", 0.0, 30000.0, 13000.0, "The pull toward its own middle that keeps it round. Near 0 it becomes a puddle."),
+        slide("Liquid", "Screen gravity", 0.0, 4000.0, 1400.0, "How hard it falls to the bottom of the screen. At 0 it floats."),
+        slide("Liquid", "Stiffness", 0.2, 2.0, 1.0, "How strongly it resists being squeezed."),
+        slide("Liquid", "Thickness", 0.0, 80.0, 26.0, "Low flows like water, high like honey."),
+        slide("Liquid", "Air drag", 0.0, 5.0, 0.3, "How quickly it slows down in flight."),
+        slide("Liquid", "Bounce", 0.0, 0.95, 0.25, "How much speed it keeps when it hits an edge."),
+        slide("Liquid", "Wall grip", 0.0, 1.0, 0.25, "How much edges slow it as it slides along them."),
+
+        slide("Handling", "Grab strength", 0.2, 3.0, 1.0, "How tightly it follows the pointer when you drag it."),
+        slide("Handling", "Grab reach", 0.2, 1.5, 1.0, "How much of it you take hold of. Low pulls out strands."),
+        slide("Handling", "Tap strength", 0.0, 3.0, 1.0, "How far it jumps when you tap it."),
+        slide("Handling", "Hold to stick", 0.2, 2.0, 0.6, "How many seconds to hold it against the left, right or top edge before it sticks."),
+        slide("Handling", "Stickiness", 1000.0, 9000.0, 3800.0, "How hard it presses against the edge it is stuck to. High is flatter."),
+
+        toggle("Character", "Face", true, "Show its eyes and mouth."),
+        slide("Character", "Face size", 0.5, 1.6, 1.0, "How big the face is on the body."),
+        slide("Character", "Breathing", 0.0, 1.0, 0.4, "How deeply it swells and settles while it rests."),
+        slide("Character", "Restlessness", 0.0, 1.0, 0.35, "How often it hops by itself. At 0 it stays put."),
+        slide("Character", "Blinking", 0.0, 1.0, 0.4, "How often it blinks."),
+        slide("Character", "Speed", 0.1, 2.0, 1.0, "The speed of its whole world. Low is slow motion. Timers are not affected."),
+
+        slide("Sound", "Volume", 0.0, 1.0, 0.5, "How loud it is. At 0 it is silent."),
+        slide("Sound", "Splash", 0.0, 2.0, 1.0, "The bubbles you hear when it splashes and sloshes."),
+        slide("Sound", "Squelch", 0.0, 2.0, 1.0, "The slippery, slimy sound of it sliding over itself."),
+        slide("Sound", "Pitch", 0.5, 2.0, 1.0, "Low sounds like a big heavy blob, high like a small one."),
+        toggle("Sound", "Chimes", true, "Play a few tuned drops when a focus session or a break starts or ends."),
+
+        whole("Pomodoro", "Focus", 1.0, 90.0, 25.0, "Minutes in a focus session. A change applies from the next session."),
+        whole("Pomodoro", "Break", 1.0, 30.0, 5.0, "Minutes in a short break. A change applies from the next break."),
+        whole("Pomodoro", "Long break", 1.0, 60.0, 15.0, "Minutes in the long break."),
+        whole("Pomodoro", "Rounds", 1.0, 8.0, 4.0, "How many focus sessions come before a long break."),
+        whole("Pomodoro", "Cheer every", 1.0, 30.0, 8.0, "Minutes of focus between cheers. It keeps quiet in the last minute."),
+        toggle("Pomodoro", "Cheering", true, "Wiggle and say something kind now and then while you focus."),
+        toggle("Pomodoro", "Tuck away", true, "Stick to the nearest side when focus starts, and pop out when the break does."),
+        toggle("Pomodoro", "Play in breaks", true, "Hop and wiggle around during breaks."),
+        toggle("Pomodoro", "Show progress", true, "Drift from your colour to the goal colour as a focus session goes on."),
+        slide("Pomodoro", "Goal hue", 0.0, 360.0, 125.0, "The colour it reaches when a focus session is done: 120 is green."),
+    ]
+}
+
+pub struct Tuning {
+    pub size: f64, pub hue: f64, pub saturation: f64, pub brightness: f64, pub opacity: f64
+    pub shine: f64, pub depth: f64, pub shadow: f64, pub smoothness: f64, pub glass: f64
+    pub particles: u64, pub self_gravity: f64, pub gravity: f64, pub stiffness: f64
+    pub thickness: f64, pub drag: f64, pub bounce: f64, pub grip: f64
+    pub grab: f64, pub reach: f64, pub tap: f64, pub stick_wait: f64, pub stick: f64
+    pub face: f64, pub face_size: f64, pub breathing: f64, pub restless: f64, pub blinking: f64
+    pub speed: f64
+    pub volume: f64, pub splash: f64, pub squelch: f64, pub pitch: f64, pub chimes: bool
+    /// Minutes.
+    pub focus: f64, pub rest: f64, pub long_rest: f64
+    pub rounds: u64
+    pub cheer_every: f64, pub cheering: bool, pub tuck: bool, pub play: bool
+    pub progress: bool, pub goal_hue: f64
+}
+
+pub fn Tuning.read(v: [f64]) -> Tuning {
+    Tuning {
+        size: v[0], hue: v[1], saturation: v[2], brightness: v[3], opacity: v[4]
+        shine: v[5], depth: v[6], shadow: v[7], smoothness: v[8], glass: v[9]
+        particles: v[10].to_u64(), self_gravity: v[11], gravity: v[12], stiffness: v[13]
+        thickness: v[14], drag: v[15], bounce: v[16], grip: v[17]
+        grab: v[18], reach: v[19], tap: v[20], stick_wait: v[21], stick: v[22]
+        face: v[23], face_size: v[24], breathing: v[25], restless: v[26], blinking: v[27]
+        speed: v[28]
+        volume: v[29], splash: v[30], squelch: v[31], pitch: v[32], chimes: v[33] > 0.5
+        focus: v[34], rest: v[35], long_rest: v[36]
+        rounds: v[37].to_u64()
+        cheer_every: v[38], cheering: v[39] > 0.5, tuck: v[40] > 0.5, play: v[41] > 0.5
+        progress: v[42] > 0.5, goal_hue: v[43]
+    }
+}
+
+pub fn Tuning.start() -> Tuning {
+    let v: Vec<f64> = []
+    for k in knobs() { v.push(k.start) }
+    Tuning.read(v)
+}
+
+/// The spacing between particles when `size` is the radius of the whole drop.
+pub fn Tuning.spacing(t: Tuning) -> f64 { t.size * (3.141592653589793 / t.particles.to_f64()).sqrt() }
+/// How far one particle's surface reaches; neighbours' surfaces add up to the liquid's.
+pub fn Tuning.blob(t: Tuning) -> f64 { t.spacing() * t.smoothness }
+/// One particle's share of the surface field, scaled so deep liquid adds up to 1.
+pub fn Tuning.share(t: Tuning, radius: f64) -> f64 {
+    3.0 * t.size * t.size / (radius * radius * t.particles.to_f64())
+}

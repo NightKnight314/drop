@@ -1,0 +1,25 @@
+namespace drop
+
+/// A point or direction in screen points, y up.
+@derive(Copy)
+pub struct V2 { pub x: f64 = 0.0, pub y: f64 = 0.0 }
+
+pub fn v2(x: f64, y: f64) -> V2 { V2 { x, y } }
+pub fn V2.plus(a: V2, b: V2) -> V2 { v2(a.x + b.x, a.y + b.y) }
+pub fn V2.minus(a: V2, b: V2) -> V2 { v2(a.x - b.x, a.y - b.y) }
+pub fn V2.times(a: V2, k: f64) -> V2 { v2(a.x * k, a.y * k) }
+pub fn V2.length(a: V2) -> f64 { (a.x * a.x + a.y * a.y).sqrt() }
+
+/// The same direction, no longer than `most`.
+pub fn V2.capped(a: V2, most: f64) -> V2 {
+    let n = a.length()
+    if n > most { a.times(most / n) } else { a }
+}
+
+/// Length one, or straight up when there is no direction to keep.
+pub fn V2.unit(a: V2) -> V2 {
+    let n = a.length()
+    if n > 0.000001 { a.times(1.0 / n) } else { v2(0.0, 1.0) }
+}
+
+pub fn heading(angle: f64) -> V2 { v2(angle.cos(), angle.sin()) }

@@ -1,0 +1,340 @@
+/// The liquid: smoothed-particle hydrodynamics with double-density relaxation (Clavet, Beaudoin
+/// and Poulin, 2005). Particles that crowd together push apart, neighbours share their motion, and
+/// the whole pulls toward its own middle, which is what keeps it in one round piece.
+///
+/// Positions are in screen points, y up. Velocities are points a second.
+namespace drop
+
+/// The physics always advances in steps this long, whatever the display's refresh rate.
+pub const STEP: f64 = 1.0 / 240.0
+/// No particle gets farther from the middle than this on either axis, so the window holds them all.
+pub const REACH: f64 = 270.0
+/// Where the field of overlapping particles counts as the liquid's surface.
+pub const SURFACE: f64 = 0.08
+
+priv const TOP_SPEED: f64 = 4000.0
+/// Density of particles at rest spacing, from their neighbours in a hexagonal packing.
+priv const REST_DENSITY: f64 = 1.6
+/// Neighbours interact within this many spacings.
+priv const RANGE: f64 = 2.0
+
+/// The part of the screen the liquid can be in.
+@derive(Copy)
+pub struct Glass { pub lo: V2, pub hi: V2 }
+
+@derive(Copy)
+priv struct Pair { i: u64, j: u64 }
+
+/// A particle the pointer holds, and where it sits relative to the pointer.
+@derive(Copy)
+pub struct Grip { pub i: u64, pub off: V2 }
+
+pub struct Fluid {
+    pub at: Vec<V2>
+    pub vel: Vec<V2>
+    pub middle: V2
+    /// What it gathers around: the held part during a drag, otherwise its middle.
+    pub heart: V2
+    pub drift: V2 = V2 {}
+    pub grips: Vec<Grip> = []
+    pub pointer: V2 = V2 {}
+    /// The outside pull on every particle: the screen's gravity, or toward a wall it sticks to.
+    pub down: V2 = V2 {}
+    /// How fast it moves within itself, on average. This and the next are what it sounds like.
+    pub churn: f64 = 0.0
+    /// How hard it has hit the edges since someone last took this: the average speed lost.
+    pub impact: f64 = 0.0
+    /// The radius the particles are currently spaced for.
+    pub size: f64
+    priv from: Vec<V2> = []
+    priv pairs: Vec<Pair> = []
+    priv density: Vec<f64> = []
+    priv crowding: Vec<f64> = []
+    priv push: Vec<V2> = []
+    priv heads: Vec<u64> = []
+    priv next: Vec<u64> = []
+}
+
+/// A round drop at `middle`, laid out as a sunflower's seeds are.
+pub fn Fluid.new(middle: V2, t: Tuning) -> Fluid {
+    let n = t.particles
+    let at: Vec<V2> = Vec.with_capacity(n)
+    for i in 0..n {
+        let r = t.size * ((i.to_f64() + 0.5) / n.to_f64()).sqrt()
+        at.push(middle.plus(heading(i.to_f64() * 2.399963229728653).times(r)))
+    }
+    Fluid { at, vel: Vec.filled(n, V2 {}), middle, heart: middle, size: t.size }
+}
+
+/// Follow changes to the size and particle count while the liquid is moving.
+priv fn refit(mut f: Fluid, t: Tuning) {
+    if f.at.len() != t.particles {
+        let drift = f.drift
+        let pointer = f.pointer
+        f = Fluid.new(f.middle, t)
+        f.pointer = pointer
+        f.vel = Vec.filled(t.particles, drift)
+    } else if f.size != t.size {
+        let k = t.size / f.size
+        for i in 0..f.at.len() { f.at[i] = f.middle.plus(f.at[i].minus(f.middle).times(k)) }
+        f.size = t.size
+    }
+}
+
+priv fn cell(x: f64, lo: f64, side: f64, most: u64) -> u64 {
+    std.num.min(((x - lo) / side).to_u64(), most - 1)
+}
+
+/// List every pair within `range`, by sorting particles into a grid of cells that size.
+priv fn find_pairs(mut f: Fluid, range: f64) {
+    let none = std.u64.MAX
+    let n = f.at.len()
+    let lo = f.at[0]
+    let hi = f.at[0]
+    for p in f.at {
+        lo = v2(std.f64.min(lo.x, p.x), std.f64.min(lo.y, p.y))
+        hi = v2(std.f64.max(hi.x, p.x), std.f64.max(hi.y, p.y))
+    }
+    let wide = std.num.min(((hi.x - lo.x) / range).to_u64() + 1, 256)
+    let high = std.num.min(((hi.y - lo.y) / range).to_u64() + 1, 256)
+    f.heads.clear()
+    for _ in 0..wide * high { f.heads.push(none) }
+    f.next.clear()
+    f.pairs.clear()
+    for i in 0..n {
+        let p = f.at[i]
+        let cx = cell(p.x, lo.x, range, wide)
+        let cy = cell(p.y, lo.y, range, high)
+        for y in (if cy > 0 { cy - 1 } else { 0 })..std.num.min(cy + 2, high) {
+            for x in (if cx > 0 { cx - 1 } else { 0 })..std.num.min(cx + 2, wide) {
+                let j = f.heads[y * wide + x]
+                while j != none {
+                    let d = p.minus(f.at[j])
+                    if d.x * d.x + d.y * d.y < range * range { f.pairs.push(Pair { i, j }) }
+                    j = f.next[j]
+                }
+            }
+        }
+        f.next.push(f.heads[cy * wide + cx])
+        f.heads[cy * wide + cx] = i
+    }
+}
+
+priv fn measure(mut f: Fluid) {
+    let n = f.at.len().to_f64()
+    let at = V2 {}
+    let vel = V2 {}
+    for p in f.at { at = at.plus(p) }
+    for v in f.vel { vel = vel.plus(v) }
+    f.middle = at.times(1.0 / n)
+    f.drift = vel.times(1.0 / n)
+    let stir: f64 = 0.0
+    for v in f.vel {
+        let d = v.minus(f.drift)
+        stir += d.x * d.x + d.y * d.y
+    }
+    f.churn = (stir / n).sqrt()
+    f.heart = f.middle
+    if f.grips.is_empty() { return }
+    let held = V2 {}
+    for g in f.grips { held = held.plus(f.at[g.i]) }
+    f.heart = held.times(1.0 / f.grips.len().to_f64())
+}
+
+/// Gravity toward the heart, as inside an even disc: stronger farther out, then level past the
+/// edge so strays always come back. Its sum is taken out, since a body can't pull itself along,
+/// except during a drag, when the hand holds the heart in place.
+priv fn pull(mut f: Fluid, t: Tuning, heave: f64) {
+    let n = f.at.len()
+    let g = t.self_gravity * heave
+    let sum = V2 {}
+    for i in 0..n {
+        let d = f.heart.minus(f.at[i])
+        let a = d.times(g / std.f64.max(d.length(), t.size))
+        f.push[i] = a
+        sum = sum.plus(a)
+    }
+    let extra = if f.grips.is_empty() { sum.times(1.0 / n.to_f64()) } else { V2 {} }
+    let keep = (-t.drag * STEP).exp()
+    for i in 0..n {
+        let a = f.push[i].minus(extra).plus(f.down)
+        f.vel[i] = f.vel[i].plus(a.times(STEP)).times(keep)
+        // Strays lose their sideways speed, or they would orbit instead of rejoining.
+        if f.at[i].minus(f.heart).length() > 1.4 * t.size {
+            f.vel[i] = f.vel[i].minus(f.vel[i].minus(f.drift).times(6.0 * STEP))
+        }
+    }
+}
+
+priv fn hold(mut f: Fluid, t: Tuning) {
+    if f.grips.is_empty() { return }
+    let soft = 1.0 - (-60.0 * t.grab * STEP).exp()
+    for g in f.grips {
+        let want = f.pointer.plus(g.off).minus(f.at[g.i]).times(22.0 * t.grab).capped(TOP_SPEED)
+        f.vel[g.i] = f.vel[g.i].plus(want.minus(f.vel[g.i]).times(soft))
+    }
+}
+
+/// Neighbours even out their velocities. Thick liquid does it faster.
+priv fn share_motion(mut f: Fluid, t: Tuning, range: f64) {
+    for p in f.pairs {
+        let q = f.at[p.i].minus(f.at[p.j]).length() / range
+        let k = std.f64.min(t.thickness * STEP * (1.0 - q), 0.2)
+        let d = f.vel[p.i].minus(f.vel[p.j]).times(0.5 * k)
+        f.vel[p.i] = f.vel[p.i].minus(d)
+        f.vel[p.j] = f.vel[p.j].plus(d)
+    }
+}
+
+/// Push crowded particles apart until the liquid is back at its resting density.
+priv fn relax(mut f: Fluid, t: Tuning, range: f64) {
+    let n = f.at.len()
+    for i in 0..n {
+        f.density[i] = 0.0
+        f.crowding[i] = 0.0
+        f.push[i] = V2 {}
+    }
+    for p in f.pairs {
+        let w = 1.0 - f.at[p.i].minus(f.at[p.j]).length() / range
+        if w > 0.0 {
+            f.density[p.i] += w * w
+            f.density[p.j] += w * w
+            f.crowding[p.i] += w * w * w
+            f.crowding[p.j] += w * w * w
+        }
+    }
+    // Both strengths are fractions of the range moved in a step, so any size behaves alike.
+    let far = 0.05 * t.stiffness * range
+    let near = 0.035 * t.stiffness * range
+    for p in f.pairs {
+        let d = f.at[p.i].minus(f.at[p.j])
+        let r = d.length()
+        let w = 1.0 - r / range
+        if w > 0.0 {
+            let over = std.f64.max(f.density[p.i] - REST_DENSITY, 0.0) + std.f64.max(f.density[p.j] - REST_DENSITY, 0.0)
+            let tight = f.crowding[p.i] + f.crowding[p.j]
+            let dir = if r > 0.0001 { d.times(1.0 / r) } else { heading(p.i.to_f64()) }
+            let m = dir.times(std.f64.min(0.5 * (far * over * w + near * tight * w * w), 0.1 * range))
+            f.push[p.i] = f.push[p.i].plus(m)
+            f.push[p.j] = f.push[p.j].minus(m)
+        }
+    }
+    for i in 0..n { f.at[i] = f.at[i].plus(f.push[i].capped(0.4 * range)) }
+}
+
+/// Keep everything on the glass, and return velocities that match where particles ended up.
+priv fn settle(mut f: Fluid, t: Tuning, glass: Glass) {
+    let pad = 0.58 * t.blob()
+    let grip = 1.0 - t.grip * 0.25
+    let share = 1.0 / f.at.len().to_f64()
+    for i in 0..f.at.len() {
+        let p = f.at[i]
+        let v = p.minus(f.from[i]).times(1.0 / STEP).capped(TOP_SPEED)
+        let near = v2(
+            std.f64.clamp(p.x, f.middle.x - REACH, f.middle.x + REACH),
+            std.f64.clamp(p.y, f.middle.y - REACH, f.middle.y + REACH),
+        )
+        let q = v2(
+            std.f64.clamp(near.x, glass.lo.x + pad, glass.hi.x - pad),
+            std.f64.clamp(near.y, glass.lo.y + pad, glass.hi.y - pad),
+        )
+        if q.x != near.x { f.impact += f.vel[i].x.abs() * share }
+        if q.y != near.y { f.impact += f.vel[i].y.abs() * share }
+        if q.x != near.x { v = v2(-t.bounce * f.vel[i].x, v.y * grip) }
+        if q.y != near.y { v = v2(v.x * grip, -t.bounce * f.vel[i].y) }
+        f.at[i] = q
+        f.vel[i] = v
+    }
+}
+
+/// Advance by `STEP`. `heave` scales self-gravity, which is how it breathes.
+pub fn Fluid.step(mut f: Fluid, t: Tuning, glass: Glass, heave: f64) {
+    refit(mut f, t)
+    let n = f.at.len()
+    if f.density.len() != n {
+        f.density = Vec.filled(n, 0.0)
+        f.crowding = Vec.filled(n, 0.0)
+        f.push = Vec.filled(n, V2 {})
+        f.from = Vec.filled(n, V2 {})
+    }
+    let range = RANGE * t.spacing()
+    measure(mut f)
+    pull(mut f, t, heave)
+    hold(mut f, t)
+    find_pairs(mut f, range)
+    share_motion(mut f, t, range)
+    for i in 0..n {
+        f.from[i] = f.at[i]
+        f.at[i] = f.at[i].plus(f.vel[i].times(STEP))
+    }
+    relax(mut f, t, range)
+    settle(mut f, t, glass)
+}
+
+/// The surface field at a point: above `SURFACE` is inside the liquid.
+pub fn Fluid.field(f: Fluid, t: Tuning, p: V2) -> f64 {
+    let blob = t.blob()
+    let sum: f64 = 0.0
+    for q in f.at {
+        let d = p.minus(q)
+        let w = 1.0 - (d.x * d.x + d.y * d.y) / (blob * blob)
+        if w > 0.0 { sum += w * w }
+    }
+    sum * t.share(blob)
+}
+
+/// Push liquid away from `p`, hardest nearby, and everything up by `hop`.
+pub fn Fluid.burst(mut f: Fluid, t: Tuning, p: V2, speed: f64, hop: f64) {
+    for i in 0..f.at.len() {
+        let d = f.at[i].minus(p)
+        let k = std.f64.max(1.0 - d.length() / (1.6 * t.size), 0.0)
+        f.vel[i] = f.vel[i].plus(d.unit().times(speed * k)).plus(v2(0.0, hop))
+    }
+}
+
+/// Slosh from side to side: `push` is the sideways acceleration one radius up from the heart, and
+/// the bottom goes the other way.
+pub fn Fluid.slosh(mut f: Fluid, t: Tuning, push: f64) {
+    let up = f.down.times(-1.0).unit()
+    let side = v2(up.y, -up.x)
+    for i in 0..f.at.len() {
+        let d = f.at[i].minus(f.heart)
+        f.vel[i] = f.vel[i].plus(side.times(push * STEP * (d.x * up.x + d.y * up.y) / t.size))
+    }
+}
+
+/// Give every particle the same extra velocity.
+pub fn Fluid.shove(mut f: Fluid, by: V2) {
+    for i in 0..f.vel.len() { f.vel[i] = f.vel[i].plus(by) }
+}
+
+/// Take hold of the particles near `p`.
+pub fn Fluid.grab(mut f: Fluid, t: Tuning, p: V2) {
+    f.grips.clear()
+    for i in 0..f.at.len() {
+        let off = f.at[i].minus(p)
+        if off.length() < t.reach * t.size { f.grips.push(Grip { i, off }) }
+    }
+}
+
+/// How far the main body spreads from its heart on each axis; an even disc gives its radius.
+/// Pieces that have come off don't count.
+pub fn Fluid.spread(f: Fluid) -> V2 {
+    let sum = V2 {}
+    let n: f64 = 1.0
+    for p in f.at {
+        let d = p.minus(f.heart)
+        if d.length() < 1.8 * f.size {
+            sum = sum.plus(v2(d.x * d.x, d.y * d.y))
+            n += 1.0
+        }
+    }
+    v2(2.0 * (sum.x / n).sqrt(), 2.0 * (sum.y / n).sqrt())
+}
+
+/// The fastest particle's speed.
+pub fn Fluid.bustle(f: Fluid) -> f64 {
+    let most: f64 = 0.0
+    for v in f.vel { most = std.f64.max(most, v.length()) }
+    most
+}

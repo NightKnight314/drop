@@ -1,0 +1,176 @@
+/// Joins the Pomodoro to the blob: when it tucks away, pops out, changes colour and speaks, and
+/// what its menu offers.
+namespace drop
+
+/// What a menu row does. The host reports a click as its number.
+pub const ACT_START: u64 = 1
+pub const ACT_PAUSE: u64 = 2
+pub const ACT_RESUME: u64 = 3
+pub const ACT_SKIP: u64 = 4
+pub const ACT_STOP: u64 = 5
+pub const ACT_SETTINGS: u64 = 6
+pub const ACT_QUIT: u64 = 7
+
+pub struct Coach {
+    pub timer: Timer = Timer {}
+    /// What the speech bubble says, for how many more seconds.
+    pub line: str = ""
+    pub line_left: f64 = 0.0
+    /// 0 hidden to 1 shown.
+    pub shown: f64 = 0.0
+    /// The hue it is drawn in, easing toward where it should be.
+    pub hue: f64
+    /// Tuned drops to play, most recent event first; taken by the sound.
+    pub chime: Event = Event.Nothing
+    priv turn: u64 = 0
+    priv nudge: f64 = 0.0
+}
+
+pub fn Coach.new(t: Tuning) -> Coach { Coach { hue: t.hue } }
+
+priv const EARLY: [str; 5] = ["Nice start!", "You've got this!", "One thing at a time.", "Settling in nicely.", "Look at you go!"]
+priv const MIDDLE: [str; 5] = ["You're in the flow!", "Still going strong!", "Steady as a drip.", "This is good work.", "So focused!"]
+priv const LATE: [str; 5] = ["Nearly there!", "The home stretch!", "Finish it off!", "Break's coming up!", "Almost a full drop!"]
+priv const BREAKS: [str; 4] = ["Break time! Stretch a little.", "You did it! Come play!", "Well done! Rest your eyes.", "Woohoo! Go get some water."]
+
+priv fn say(mut c: Coach, line: str, seconds: f64) {
+    c.line = line.clone()
+    c.line_left = seconds
+}
+
+priv fn pick(mut c: Coach, lines: [str], seconds: f64) {
+    c.turn += 1
+    say(mut c, lines[c.turn % lines.len()], seconds)
+}
+
+/// React to something the timer did.
+pub fn Coach.react(mut c: Coach, mut p: Pet, t: Tuning, glass: Glass, e: Event) {
+    match e {
+        .Nothing => return
+        .FocusStarted => {
+            say(mut c, "Let's focus!", 3.0)
+            p.joy = 1.0
+            if t.tuck { p.tuck(glass) } else { p.cheer() }
+        }
+        .BreakStarted => {
+            pick(mut c, BREAKS, 7.0)
+            if t.tuck { p.pop(t) } else { p.cheer() }
+        }
+        .LongBreakStarted => {
+            say(mut c, "A whole set done! Take a long break.", 8.0)
+            if t.tuck { p.pop(t) } else { p.cheer() }
+        }
+        .BreakOver => {
+            c.nudge = 25.0
+            say(mut c, "Ready? Tap me to focus.", 12.0)
+            p.cheer()
+        }
+        .Cheer => {
+            let k = c.timer.progress()
+            if k < 0.4 { pick(mut c, EARLY, 4.5) } else if k < 0.7 { pick(mut c, MIDDLE, 4.5) } else { pick(mut c, LATE, 4.5) }
+            p.cheer()
+        }
+    }
+    if e != .Cheer { c.chime = e }
+}
+
+/// Carry out a menu choice. Settings and Quit are the caller's.
+pub fn Coach.choose(mut c: Coach, mut p: Pet, t: Tuning, glass: Glass, act: u64) {
+    if act == ACT_START {
+        let e = c.timer.focus(t)
+        c.react(mut p, t, glass, e)
+    } else if act == ACT_SKIP {
+        let e = c.timer.skip(t)
+        c.react(mut p, t, glass, e)
+    } else if act == ACT_PAUSE {
+        c.timer.paused = true
+    } else if act == ACT_RESUME {
+        c.timer.paused = false
+    } else if act == ACT_STOP {
+        c.timer.stop()
+        c.line_left = 0.0
+        if p.stuck() { p.pop(t) }
+    }
+}
+
+/// A tap on the blob starts the next session when one is waiting. Returns whether it did.
+pub fn Coach.tapped(mut c: Coach, mut p: Pet, t: Tuning, glass: Glass) -> bool {
+    if c.timer.phase != .Waiting { return false }
+    c.choose(mut p, t, glass, ACT_START)
+    true
+}
+
+/// The hue that shows how the session is going.
+pub fn Coach.wants_hue(c: Coach, t: Tuning) -> f64 {
+    if !t.progress { return t.hue }
+    // Go the short way around the wheel.
+    let span = std.f64.rem_euclid(t.goal_hue - t.hue + 180.0, 360.0) - 180.0
+    match c.timer.phase {
+        .Focus => t.hue + span * c.timer.progress()
+        .Break | .LongBreak => t.hue + span * (1.0 - c.timer.progress())
+        _ => t.hue
+    }
+}
+
+/// Pass `dt` seconds. `hover` is whether the pointer is resting on the blob.
+pub fn Coach.step(mut c: Coach, mut p: Pet, t: Tuning, glass: Glass, dt: f64, hover: bool) {
+    let e = c.timer.tick(t, dt)
+    c.react(mut p, t, glass, e)
+    let resting = c.timer.phase == .Break || c.timer.phase == .LongBreak
+    if resting && t.play && !c.timer.paused { p.play(dt) }
+    if c.timer.phase == .Waiting {
+        c.nudge -= dt
+        if c.nudge <= 0.0 {
+            c.nudge = 45.0
+            say(mut c, "Ready when you are!", 5.0)
+            p.cheer()
+        }
+    }
+    c.line_left = std.f64.max(c.line_left - dt, 0.0)
+    // With nothing to say, resting the pointer on it shows the time left.
+    let timing = c.timer.phase == .Focus || resting
+    if c.line_left <= 0.0 && hover && timing {
+        c.line = if c.timer.paused { "Paused at ${c.timer.clock()}" } else { "${c.timer.clock()} left" }
+    }
+    let show: f64 = if c.line_left > 0.0 || (hover && timing) { 1.0 } else { 0.0 }
+    let ease = 1.0 - (-9.0 * std.f64.min(dt, 0.1)).exp()
+    c.shown += (show - c.shown) * ease
+    if c.shown < 0.01 && show == 0.0 { c.shown = 0.0 }
+    // The hue eases too, so stopping or starting never jumps.
+    let gap = std.f64.rem_euclid(c.wants_hue(t) - c.hue + 180.0, 360.0) - 180.0
+    c.hue = std.f64.rem_euclid(c.hue + gap * (1.0 - (-3.0 * std.f64.min(dt, 0.1)).exp()), 360.0)
+}
+
+priv fn row(mut out: str, act: u64, symbol: str, title: str) { out.push("$act\t$symbol\t$title\n") }
+
+/// The menu, one row a line: action, SF Symbol and title, with tabs between. Action 0 is a heading.
+/// An empty line is a divider.
+pub fn Coach.menu(c: Coach, t: Tuning) -> str {
+    let out = ""
+    let m = c.timer
+    let state = if m.paused { "Paused, ${m.clock()} left" } else { "${m.clock()} left" }
+    match m.phase {
+        .Off => {
+            row(mut out, 0, "", "Activities")
+            row(mut out, ACT_START, "timer", "Start Pomodoro")
+        }
+        .Focus => row(mut out, 0, "", "Focus ${m.done + 1} of ${t.rounds}: $state")
+        .Break => row(mut out, 0, "", "Break: $state")
+        .LongBreak => row(mut out, 0, "", "Long break: $state")
+        .Waiting => {
+            row(mut out, 0, "", "Break's over")
+            row(mut out, ACT_START, "play.fill", "Start Focus")
+        }
+    }
+    if m.phase != .Off {
+        if m.phase != .Waiting {
+            if m.paused { row(mut out, ACT_RESUME, "play.fill", "Resume") } else { row(mut out, ACT_PAUSE, "pause.fill", "Pause") }
+            row(mut out, ACT_SKIP, "forward.end.fill", if m.phase == .Focus { "Skip to Break" } else { "Skip Break" })
+        }
+        row(mut out, ACT_STOP, "stop.fill", "Stop Pomodoro")
+    }
+    out.push("\n")
+    row(mut out, ACT_SETTINGS, "slider.horizontal.3", "Settings")
+    row(mut out, ACT_QUIT, "power", "Quit Drop")
+    out
+}
