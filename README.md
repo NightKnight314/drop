@@ -8,8 +8,6 @@ Tap it, drag it, fling it. Hold it against the left, right or top edge to stick 
 
 You build Drop yourself with [Blood](https://github.com/anomalyco/blood). The result is a single file that you can keep anywhere.
 
-This repository is private, so the steps use the [GitHub CLI](https://cli.github.com) (`gh`) to sign in. On macOS, install it from that page.
-
 ### macOS
 
 Needs macOS 15 or later on Apple Silicon. The Liquid Glass behind the drop needs macOS 26; without it the drop is only translucent.
@@ -19,8 +17,7 @@ xcode-select --install    # Apple's compiler, if you don't have it
 curl -fsSL https://blood-lang.org/install.sh | sh
 export PATH="$HOME/.blood/bin:$PATH"
 
-gh auth login
-gh repo clone NightKnight314/drop && cd drop
+git clone https://github.com/NightKnight314/drop.git && cd drop
 blood build drop.main -o build/drop
 ./build/drop
 ```
@@ -32,7 +29,7 @@ Needs 64-bit Windows 10 or 11 and a graphics driver with OpenGL 3.3. Blood's sup
 In PowerShell, install Git, Clang and Microsoft's C++ tools:
 
 ```powershell
-winget install Git.Git GitHub.cli LLVM.LLVM
+winget install Git.Git LLVM.LLVM
 winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
 Invoke-WebRequest https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.ps1 -OutFile install.ps1
 powershell -ExecutionPolicy Bypass -File install.ps1
@@ -41,8 +38,7 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 Then open a new PowerShell window, so it finds them:
 
 ```powershell
-gh auth login
-gh repo clone NightKnight314/drop; cd drop
+git clone https://github.com/NightKnight314/drop.git; cd drop
 blood build drop.main -o build/drop.exe
 .\build\drop.exe
 ```
@@ -52,12 +48,11 @@ blood build drop.main -o build/drop.exe
 Needs a graphics driver with OpenGL 3.3, and X11, or Wayland with XWayland (most desktops have it). On Ubuntu 24.04 or Debian 13:
 
 ```sh
-sudo apt install git gh curl clang lld libgtk-3-dev libasound2-dev libegl-dev
+sudo apt install git curl clang lld libgtk-3-dev libasound2-dev libegl-dev
 curl -fsSL https://blood-lang.org/install.sh | sh
 export PATH="$HOME/.blood/bin:$PATH"
 
-gh auth login
-gh repo clone NightKnight314/drop && cd drop
+git clone https://github.com/NightKnight314/drop.git && cd drop
 blood build drop.main -o build/drop
 ./build/drop
 ```
@@ -71,7 +66,7 @@ blood build drop.main -o build/drop
 - If the program stops at once on an older Intel or AMD computer, build it with the environment variable `BLOOD_CPU` set to `x86-64`.
 - To update, run `git pull` in the `drop` folder and build again.
 - To remove it, quit Drop from its menu and delete the folder. Settings are kept in the `drop.pet` preferences on macOS (`defaults delete drop.pet`), under `HKEY_CURRENT_USER\Software\Drop` on Windows, and in `~/.config/drop` on Linux.
-- GitHub also builds the Windows and Linux programs after every change. They are under Actions, at the bottom of each finished run.
+- To skip building on Windows or 64-bit Intel or AMD Linux, sign in to GitHub, open the newest finished run under [Actions](https://github.com/NightKnight314/drop/actions/workflows/build.yml?query=branch%3Amain+is%3Asuccess) and download the program from the bottom of the page. It is not signed, so Windows may warn you: choose More info, then Run anyway. On Linux it needs GTK 3, and `chmod +x drop` before it will start.
 
 ## The code
 
