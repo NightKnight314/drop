@@ -39,15 +39,24 @@ pub fn outline(p: Pet, t: Tuning, corner: V2) -> Vec<f64> {
     let out: Vec<f64> = Vec.with_capacity(2 * OUTLINE)
     if t.glass == 0.0 { return out }
     let stride = 0.12 * t.size
+    // A little over the particles' reach, to be safe from rounding.
+    let wide = t.blob() + 1.0
+    let near: Vec<V2> = Vec.with_capacity(p.fluid.at.len())
     for i in 0..OUTLINE {
         let dir = heading(6.283185307179586 * i.to_f64() / OUTLINE.to_f64())
+        // Only particles beside this line can matter, about a fifth of them.
+        near.clear()
+        for q in p.fluid.at {
+            let d = q.minus(p.fluid.middle)
+            if d.x * dir.x + d.y * dir.y > -wide && (d.x * dir.y - d.y * dir.x).abs() < wide { near.push(q) }
+        }
         let r: f64 = 0.0
-        while r < REACH && p.fluid.field(t, p.fluid.middle.plus(dir.times(r + stride))) > SURFACE { r += stride }
+        while r < REACH && field_of(near, t, p.fluid.middle.plus(dir.times(r + stride))) > SURFACE { r += stride }
         let lo = r
         let hi = r + stride
         for _ in 0..4 {
             let mid = 0.5 * (lo + hi)
-            if p.fluid.field(t, p.fluid.middle.plus(dir.times(mid))) > SURFACE { lo = mid } else { hi = mid }
+            if field_of(near, t, p.fluid.middle.plus(dir.times(mid))) > SURFACE { lo = mid } else { hi = mid }
         }
         // Just inside the edge, so the liquid's own antialiased rim covers the cut.
         let q = p.fluid.middle.plus(dir.times(std.f64.max(lo - 1.0, 0.0))).minus(corner)

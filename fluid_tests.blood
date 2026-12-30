@@ -159,3 +159,38 @@ test "a wiggle stirs it up without moving it away or tearing it" {
     assert (p.fluid.middle.x - x).abs() < t.size
     assert extent(p, t) < 1.6
 }
+
+test "changing the particle count mid-drag keeps hold of it" {
+    let t = floating()
+    let few = Tuning { particles: 120, ..t }
+    let p = Pet.new(v2(700.0, 450.0), t)
+    let same = Pet.new(v2(700.0, 450.0), t)
+    // Held off its middle, so losing where it was held would show.
+    p.grab(t, v2(740.0, 450.0))
+    same.grab(t, v2(740.0, 450.0))
+    run(mut p, t, v2(740.0, 450.0), 0.3)
+    run(mut p, few, v2(940.0, 600.0), 1.5)
+    run(mut same, t, v2(740.0, 450.0), 0.3)
+    run(mut same, t, v2(940.0, 600.0), 1.5)
+    assert !p.fluid.grips.is_empty()
+    assert p.fluid.middle.minus(same.fluid.middle).length() < 0.2 * t.size
+}
+
+test "a corner treats both directions alike" {
+    let t = Tuning { gravity: 0.0, breathing: 0.0, restless: 0.0, bounce: 0.9, grip: 1.0, ..Tuning.start() }
+    let p = Pet.new(v2(100.0, 100.0), t)
+    // Every particle sits in the corner and moves into it, so each one hits both edges.
+    for i in 0..p.fluid.at.len() {
+        p.fluid.at[i] = v2(0.0, 0.0)
+        p.fluid.vel[i] = v2(-500.0, -500.0)
+    }
+    p.fluid.step(t, screen(), 1.0)
+    let hits: u64 = 0
+    for v in p.fluid.vel {
+        if v.x > 0.0 && v.y > 0.0 {
+            hits += 1
+            assert (v.x - v.y).abs() < 0.2 * v.x
+        }
+    }
+    assert hits > 50
+}

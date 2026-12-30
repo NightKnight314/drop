@@ -273,9 +273,14 @@ int32_t pet_shot(const float *u, size_t n, const float *dots, size_t m, uint32_t
                  const char *path, size_t pathLen) {
     @autoreleasepool {
         static uint8_t *sheet;
-        if (!openMetal()) return 1;
+        static size_t sheetWide, sheetHigh;
+        if (cell >= cols * rows || !openMetal()) return 1;
         size_t side = (size_t)(u[0] * u[1]), wide = side * cols, high = side * rows;
-        if (!sheet) sheet = calloc(wide * high, 4);
+        if (!sheet || wide != sheetWide || high != sheetHigh) {
+            free(sheet);
+            sheet = calloc(wide * high, 4);
+            sheetWide = wide, sheetHigh = high;
+        }
         MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
                                                                                      width:side height:side mipmapped:NO];
         d.usage = MTLTextureUsageRenderTarget;

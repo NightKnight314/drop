@@ -44,6 +44,8 @@ static int gChosen;
 static POINT gPressedAt;
 
 static int px(double points) { return (int)lround(points * gScale); }
+// Where y is flipped. Any fixed height would do for every screen, as pixels count from one corner
+// of the main screen; this one puts 0 at its bottom.
 static int mainHeight(void) { return GetSystemMetrics(SM_CYSCREEN); }
 
 static HFONT font(const WCHAR *name, double points, int weight, bool grey) {
@@ -60,11 +62,16 @@ static bool darkMode(void) {
 
 // ---- Drawing
 
+static void *fromDriver(const char *name) {
+    // Some drivers answer -1 or a small number instead of NULL. No function lives in the first 64 KB.
+    void *f = (void *)wglGetProcAddress(name);
+    return (uintptr_t)f + 1 > 0x10000 ? f : NULL;
+}
+
 static void *findCall(const char *name) {
     // Windows hands out the oldest functions from the library and the rest from the driver.
-    void *f = (void *)wglGetProcAddress(name);
-    if ((uintptr_t)f + 1 <= 4) f = (void *)GetProcAddress(GetModuleHandleW(L"opengl32.dll"), name);
-    return f;
+    void *f = fromDriver(name);
+    return f ? f : (void *)GetProcAddress(GetModuleHandleW(L"opengl32.dll"), name);
 }
 
 static bool openContext(void) {
@@ -77,7 +84,7 @@ static bool openContext(void) {
     if (first && wglMakeCurrent(dc, first)) {
         // The first context may be an old version; it is only there to find this function.
         typedef HGLRC(WINAPI * Create)(HDC, HGLRC, const int *);
-        Create create = (Create)(void *)wglGetProcAddress("wglCreateContextAttribsARB");
+        Create create = (Create)fromDriver("wglCreateContextAttribsARB");
         const int version[] = {0x2091, 3, 0x2092, 3, 0x9126, 1, 0x2094, 2, 0};  // 3.3, core, nothing outdated
         HGLRC c = create ? create(dc, NULL, version) : NULL;
         if (c && wglMakeCurrent(dc, c)) {

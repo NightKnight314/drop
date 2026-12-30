@@ -259,11 +259,19 @@ static bool writePng(const char *path, const uint8_t *bgra, uint32_t w, uint32_t
 int32_t pet_shot(const float *u, size_t n, const float *dots, size_t m, uint32_t cell, uint32_t cols, uint32_t rows,
                  const char *path, size_t pathLen) {
     static uint8_t *sheet;
-    if (!openDrawing()) return 1;
-    size_t side = (size_t)pictureSide(u), wide = side * cols;
-    if (!sheet) sheet = calloc(wide * side * rows, 4);
+    static size_t sheetWide, sheetHigh;
+    if (cell >= cols * rows || !openDrawing()) return 1;
+    size_t side = (size_t)pictureSide(u), wide = side * cols, high = side * rows;
+    if (!sheet || wide != sheetWide || high != sheetHigh) {
+        free(sheet);
+        sheet = calloc(wide * high, 4);
+        sheetWide = wide, sheetHigh = high;
+    }
     uint8_t *px = malloc(side * side * 4);
-    if (!sheet || !px || !drawPet(u, n, dots, m, px)) return 1;
+    if (!sheet || !px || !drawPet(u, n, dots, m, px)) {
+        free(px);
+        return 1;
+    }
     for (size_t y = 0; y < side; y++)
         for (size_t x = 0; x < side; x++) {
             uint8_t *s = px + (y * side + x) * 4;
@@ -278,7 +286,7 @@ int32_t pet_shot(const float *u, size_t n, const float *dots, size_t m, uint32_t
     free(px);
     if (cell + 1 < cols * rows) return 0;
     char *file = copyText(path, pathLen);
-    bool ok = writePng(file, sheet, (uint32_t)wide, (uint32_t)(side * rows));
+    bool ok = writePng(file, sheet, (uint32_t)wide, (uint32_t)high);
     free(file);
     free(sheet);
     sheet = NULL;

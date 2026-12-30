@@ -69,11 +69,21 @@ pub fn Fluid.new(middle: V2, t: Tuning) -> Fluid {
 /// Follow changes to the size and particle count while the liquid is moving.
 priv fn refit(mut f: Fluid, t: Tuning) {
     if f.at.len() != t.particles {
-        let drift = f.drift
-        let pointer = f.pointer
-        f = Fluid.new(f.middle, t)
-        f.pointer = pointer
-        f.vel = Vec.filled(t.particles, drift)
+        // The spot on the liquid that the pointer holds, if any.
+        let spot = f.heart
+        let held = !f.grips.is_empty()
+        for g in f.grips { spot = spot.minus(g.off.times(1.0 / f.grips.len().to_f64())) }
+        let new = Fluid.new(f.middle, t)
+        new.vel = Vec.filled(t.particles, f.drift)
+        new.pointer = f.pointer
+        new.down = f.down
+        new.impact = f.impact
+        f = new
+        if held {
+            f.grab(t, spot)
+            // It may have been held by a strand that is gone now.
+            if f.grips.is_empty() { f.grab(t, f.middle) }
+        }
     } else if f.size != t.size {
         let k = t.size / f.size
         for i in 0..f.at.len() { f.at[i] = f.middle.plus(f.at[i].minus(f.middle).times(k)) }
@@ -240,8 +250,11 @@ priv fn settle(mut f: Fluid, t: Tuning, glass: Glass) {
         )
         if q.x != near.x { f.impact += f.vel[i].x.abs() * share }
         if q.y != near.y { f.impact += f.vel[i].y.abs() * share }
-        if q.x != near.x { v = v2(-t.bounce * f.vel[i].x, v.y * grip) }
-        if q.y != near.y { v = v2(v.x * grip, -t.bounce * f.vel[i].y) }
+        // Each edge turns back the speed into it and slows the slide along it; a corner does both.
+        let rub = v2(if q.y != near.y { grip } else { 1.0 }, if q.x != near.x { grip } else { 1.0 })
+        if q.x != near.x { v.x = -t.bounce * f.vel[i].x }
+        if q.y != near.y { v.y = -t.bounce * f.vel[i].y }
+        v = v2(v.x * rub.x, v.y * rub.y)
         f.at[i] = q
         f.vel[i] = v
     }
@@ -272,10 +285,13 @@ pub fn Fluid.step(mut f: Fluid, t: Tuning, glass: Glass, heave: f64) {
 }
 
 /// The surface field at a point: above `SURFACE` is inside the liquid.
-pub fn Fluid.field(f: Fluid, t: Tuning, p: V2) -> f64 {
+pub fn Fluid.field(f: Fluid, t: Tuning, p: V2) -> f64 { field_of(f.at, t, p) }
+
+/// The same for some of the particles. It is exact if none within `t.blob()` of `p` is missing.
+pub fn field_of(at: Vec<V2>, t: Tuning, p: V2) -> f64 {
     let blob = t.blob()
     let sum: f64 = 0.0
-    for q in f.at {
+    for q in at {
         let d = p.minus(q)
         let w = 1.0 - (d.x * d.x + d.y * d.y) / (blob * blob)
         if w > 0.0 { sum += w * w }
